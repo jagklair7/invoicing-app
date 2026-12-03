@@ -3,6 +3,7 @@ import { useState, useEffect, useRef } from 'react'
 import { NavLink, useNavigate, useLocation } from 'react-router-dom'
 import { supabase } from '../app/supabaseClient'
 import { useOrg } from '../context/OrgContext'
+import { usePlan } from '../context/PlanContext'
 import { useFeatureFlags } from '../hooks/useFeatureFlags'
 
 // ── SVG icons ────────────────────────────────────────────────────────────────
@@ -57,6 +58,16 @@ function TimeIcon() {
     <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
       <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" opacity=".85"/>
       <path d="M8 4.5V8l2.4 1.6" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" opacity=".7"/>
+    </svg>
+  )
+}
+// New — for Receipts. A till-receipt with a zig-zag bottom edge, same 16x16
+// stroke style as the other document icons.
+function ReceiptIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+      <path d="M3 1.5h10v13l-1.67-1.2L9.67 14.5 8 13.3l-1.67 1.2L4.67 13.3 3 14.5v-13z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" opacity=".85"/>
+      <path d="M5.5 5h5M5.5 8h5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" opacity=".6"/>
     </svg>
   )
 }
@@ -206,7 +217,10 @@ function MoreIcon() {
 // ── NavItem (desktop sidebar + drawer) ─────────────────────────────────────
 // `badge` is optional: a number > 0 renders a small count pill on the right
 // (used for pending Pro trial requests).
-function NavItem({ to, label, icon, end, onClick, badge }) {
+// `locked` is optional: true renders a small "PRO" pill on the right for
+// features the active org's plan doesn't include (Time, Receipts). The link
+// still works — the route itself shows the upgrade screen.
+function NavItem({ to, label, icon, end, onClick, badge, locked }) {
   return (
     <NavLink
       to={to}
@@ -225,6 +239,15 @@ function NavItem({ to, label, icon, end, onClick, badge }) {
             {icon}
           </span>
           {label}
+          {locked && (
+            <span style={{
+              marginLeft: 'auto', padding: '2px 6px', borderRadius: 9999,
+              background: '#fef3c7', color: '#b45309',
+              fontSize: 9, fontWeight: 700, letterSpacing: '0.08em',
+            }}>
+              PRO
+            </span>
+          )}
           {badge > 0 && (
             <span style={{
               marginLeft: 'auto', minWidth: 18, height: 18, padding: '0 6px',
@@ -283,6 +306,7 @@ function pageTitleFor(pathname) {
     ['/payroll', 'Payroll'],
     ['/recurring-invoices', 'Recurring Invoices'],
     ['/time', 'Time'],
+    ['/receipts', 'Receipts'],
     ['/invoices', 'Invoices'],
     ['/estimates', 'Estimates'],
     ['/quotes', 'Quotes'],
@@ -306,6 +330,11 @@ export default function Layout({ children, session }) {
   const location = useLocation()
   const { orgs, activeOrg, switchOrg, isSuperAdmin, loading: orgLoading } = useOrg()
   const { flags, loading: flagsLoading } = useFeatureFlags()
+  // Plan gating for Time and Receipts (Pro and above). While the plan is
+  // still loading we don't show the PRO pill, so it doesn't flash on Pro orgs.
+  const { can, loading: planLoading } = usePlan()
+  const timeLocked     = !planLoading && !can('time')
+  const receiptsLocked = !planLoading && !can('receipts')
 
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [sidebarWidth, setSidebarWidth] = useState(224)
@@ -428,14 +457,19 @@ export default function Layout({ children, session }) {
   // after Invoices in the desktop sidebar below. Gated on flags.invoices
   // (not a separate flag) since it's a sub-feature of invoicing — flag me
   // if you'd rather it have its own toggle.
+  // Time and Receipts are Pro-only: they show a PRO pill when the plan
+  // doesn't include them, and the routes show an upgrade screen.
   const drawerExtraNav = (
     <>
       {flags.invoices !== false && (
         <NavItem to="/recurring-invoices" label="Recurring Invoices" icon={<RecurringIcon />} onClick={() => setDrawerOpen(false)} />
       )}
-                {flags.time !== false && (
-            <NavItem to="/time" label="Time" icon={<TimeIcon />} />
-          )}
+      {flags.time !== false && (
+        <NavItem to="/time" label="Time" icon={<TimeIcon />} locked={timeLocked} onClick={() => setDrawerOpen(false)} />
+      )}
+      {flags.receipts !== false && (
+        <NavItem to="/receipts" label="Receipts" icon={<ReceiptIcon />} locked={receiptsLocked} onClick={() => setDrawerOpen(false)} />
+      )}
       {flags.products !== false && (
         <NavItem to="/products" label="Products" icon={<ProdIcon />} onClick={() => setDrawerOpen(false)} />
       )}
@@ -546,8 +580,11 @@ export default function Layout({ children, session }) {
             <NavItem to="/recurring-invoices" label="Recurring Invoices" icon={<RecurringIcon />} />
           )}
           {flags.time !== false && (
-          <NavItem to="/time" label="Time" icon={<TimeIcon />} onClick={() => setDrawerOpen(false)} />
-         )}
+            <NavItem to="/time" label="Time" icon={<TimeIcon />} locked={timeLocked} onClick={() => setDrawerOpen(false)} />
+          )}
+          {flags.receipts !== false && (
+            <NavItem to="/receipts" label="Receipts" icon={<ReceiptIcon />} locked={receiptsLocked} />
+          )}
           <NavItem to="/estimates" label="Estimates" icon={<EstIcon />} />
           <NavItem to="/quotes" label="Quotes" icon={<QuoteIcon />} />
           <NavItem to="/vendors" label="Vendors" icon={<VendorIcon />} />
@@ -829,6 +866,9 @@ export default function Layout({ children, session }) {
       )}
 
       {/* ── Mobile bottom tab bar (hidden md+) ── */}
+      {/* The Time tab only appears when the plan includes Time (Pro and
+          above); on lower plans it's still reachable from the drawer, which
+          shows the PRO pill. */}
       <nav
         className="md:hidden flex items-stretch"
         style={{
@@ -844,7 +884,7 @@ export default function Layout({ children, session }) {
         {flags.invoices !== false && (
           <TabItem to="/invoices" label="Invoices" icon={<InvIcon />} />
         )}
-        {flags.time !== false && (
+        {flags.time !== false && !planLoading && can('time') && (
           <TabItem to="/time" label="Time" icon={<TimeIcon />} />
         )}
         <MoreTabButton active={drawerOpen} onClick={() => setDrawerOpen(true)} />

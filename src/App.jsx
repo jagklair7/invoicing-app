@@ -28,7 +28,9 @@ import Organizations     from './pages/admin/Organizations.jsx'
 import SeedPlans         from './pages/admin/SeedPlans.jsx'
 import TrialRequests     from './pages/admin/TrialRequests.jsx'
 import ProTrialCard      from './components/ProTrialCard.jsx'
+import UpgradeRequired   from './components/UpgradeRequired.jsx'
 import { useOrg } from './context/OrgContext'
+import { usePlan } from './context/PlanContext'
 import OrgSwitcher       from './components/OrgSwitcher.jsx'
 import Estimates         from './pages/Estimates.jsx'
 import EstimateForm      from './pages/EstimateForm.jsx'
@@ -40,6 +42,7 @@ import QuoteView   from "./pages/QuoteView";
 import QuotePublic from "./pages/QuotePublic";
 
 import TimeTracking      from './pages/TimeTracking.jsx'
+import Receipts          from './pages/Receipts.jsx'
 import Vendors           from './pages/Vendors.jsx'
 import PurchaseOrders    from './pages/PurchaseOrders.jsx'
 import PurchaseOrderView from './pages/PurchaseOrderView.jsx'
@@ -68,6 +71,16 @@ function SuperAdminRoute({ session, children }) {
   if (!session) return <Navigate to="/login" replace />
   if (loading) return null
   if (!isSuperAdmin) return <Navigate to="/" replace />
+  return children
+}
+
+// Only accessible if the active org's plan includes `feature` (checked via
+// usePlan().can). Used for Pro-only pages (Time, Receipts). Always nest it
+// inside OrgGuard so the session/org checks run first.
+function PlanGuard({ feature, label, children }) {
+  const { can, loading } = usePlan()
+  if (loading) return null
+  if (!can(feature)) return <UpgradeRequired feature={label} />
   return children
 }
 
@@ -179,8 +192,16 @@ export default function App() {
                 <OrgGuard session={session}><RecurringInvoices /></OrgGuard>
               } />
 
+              {/* Pro-only: Time and Receipts */}
               <Route path="/time" element={
-                <OrgGuard session={session}><TimeTracking /></OrgGuard>
+                <OrgGuard session={session}>
+                  <PlanGuard feature="time" label="Time Tracking"><TimeTracking /></PlanGuard>
+                </OrgGuard>
+              } />
+              <Route path="/receipts" element={
+                <OrgGuard session={session}>
+                  <PlanGuard feature="receipts" label="Receipts"><Receipts /></PlanGuard>
+                </OrgGuard>
               } />
 
               <Route path="/vendors" element={
