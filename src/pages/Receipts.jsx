@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../app/supabaseClient'
-import { useOrg } from '../src/OrgContext'
+import { useOrg } from '../context/OrgContext'
 
 const CATEGORIES = [
   'Advertising',
