@@ -29,7 +29,7 @@ export default function UpgradeRequired({ feature = 'This feature', planLabel = 
           Upgrade your plan to use {feature.toLowerCase()} for this organization.
         </p>
         <button
-          onClick={() => navigate('/settings')}
+          onClick={() => navigate('/plans')}
           style={{
             padding: '11px 24px', background: '#0d7377', color: 'white',
             border: 'none', borderRadius: 8, cursor: 'pointer',

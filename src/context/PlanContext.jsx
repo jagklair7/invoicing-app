@@ -7,7 +7,7 @@ const PlanContext = createContext(null)
 
 // `time` and `receipts` are Pro-and-above features. Custom per-org plans can
 // override either one through plans.features (jsonb), same as the other keys.
-const PLAN_DEFAULTS = {
+export const PLAN_DEFAULTS = {
   free:       { payroll: false, pay_stub_pdf: false, ytd: false, t4: false, multi_org: false, time: false, receipts: false, max_employees: 0,  max_invoices: 5,  max_orgs: 1  },
   starter:    { payroll: true,  pay_stub_pdf: true,  ytd: false, t4: false, multi_org: false, time: false, receipts: false, max_employees: 5,  max_invoices: 50, max_orgs: 1  },
   pro:        { payroll: true,  pay_stub_pdf: true,  ytd: true,  t4: false, multi_org: true,  time: true,  receipts: true,  max_employees: 25, max_invoices: -1, max_orgs: 5  },

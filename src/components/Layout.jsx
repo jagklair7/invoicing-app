@@ -313,6 +313,7 @@ function pageTitleFor(pathname) {
     ['/vendors', 'Vendors'],
     ['/purchase-orders', 'Purchase Orders'],
     ['/settings', 'Settings'],
+    ['/plans', 'Plans'],
     ['/admin/analytics', 'Analytics'],
     ['/admin/trials', 'Pro Trials'],
     ['/admin', 'Admin Panel'],

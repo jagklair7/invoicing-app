@@ -43,6 +43,7 @@ import QuotePublic from "./pages/QuotePublic";
 
 import TimeTracking      from './pages/TimeTracking.jsx'
 import Receipts          from './pages/Receipts.jsx'
+import Plans             from './pages/Plans.jsx'
 import Vendors           from './pages/Vendors.jsx'
 import PurchaseOrders    from './pages/PurchaseOrders.jsx'
 import PurchaseOrderView from './pages/PurchaseOrderView.jsx'
@@ -229,6 +230,9 @@ export default function App() {
 
               <Route path="/settings" element={
                 <OrgGuard session={session}><Settings /></OrgGuard>
+              } />
+              <Route path="/plans" element={
+                <OrgGuard session={session}><Plans /></OrgGuard>
               } />
               <Route path="/products" element={
                 <OrgGuard session={session}><ProductsPage /></OrgGuard>

@@ -2,7 +2,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../app/supabaseClient'
 import { useOrg } from '../context/OrgContext'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, Link } from 'react-router-dom'
 import { getPlanStatus } from '../utils/planLimits'
 import TaxSettingsCard from '../components/TaxSettingsCard'
 
@@ -589,10 +589,10 @@ export default function Settings() {
               <a href="mailto:info@klair.ca?subject=Question%20about%20my%20plan" className="plan-upgrade-link">
                 Contact us about your plan →
               </a>
-            ) : planStatus.planName !== 'enterprise' && (
-              <a href="mailto:info@klair.ca?subject=Upgrade%20my%20plan" className="plan-upgrade-link">
-                Upgrade your plan →
-              </a>
+            ) : (
+              <Link to="/plans" className="plan-upgrade-link">
+                {planStatus.planName === 'enterprise' ? 'View plans →' : 'Upgrade your plan →'}
+              </Link>
             )}
           </div>
         )}
@@ -606,9 +606,9 @@ export default function Settings() {
             <div style={{ fontSize: 13, fontWeight: 500, color: '#475569', marginTop: 8 }}>
               Custom logos are available on paid plans
             </div>
-            <a href="mailto:info@klair.ca?subject=Upgrade%20my%20plan" style={{ fontSize: 12, color: '#0d7377', fontWeight: 600, marginTop: 6, display: 'inline-block' }}>
+            <Link to="/plans" style={{ fontSize: 12, color: '#0d7377', fontWeight: 600, marginTop: 6, display: 'inline-block' }}>
               Upgrade your plan →
-            </a>
+            </Link>
           </div>
         ) : (
           // existing logo-upload-area JSX goes here unchanged
