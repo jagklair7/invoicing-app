@@ -2,7 +2,7 @@
 // Generates a clean, vector PDF invoice with logo using jsPDF.
 // No html2canvas — draws everything as real PDF text/shapes so it's sharp at any zoom.
 //
-// Install:  npm install jspdf
+// Install:  npm install jspdf qrcode
 // Usage:    import { exportInvoicePDF, exportBatchInvoicesPDF } from '../utils/exportInvoicePDF'
 //           await exportInvoicePDF(invoice, customer, items, orgId)
 //           await exportBatchInvoicesPDF([{ invoice, customer }, ...], orgId, 'Ayre & Oxford')
@@ -11,9 +11,15 @@
 // total, the totals block shows Total → Adjustment → included tax → Adjusted
 // Total, and Balance Due / "Paid in Full" are measured against the adjusted
 // total. Mirrors supabase/functions/send-invoice/index.ts.
+//
+// REVIEW QR: organization_settings.review_url (set from Company Settings) is
+// loaded with the org billing context. When it is a https:// URL, a "scan to
+// leave a Google review" QR block is drawn after Notes, just above the
+// footer (see ./reviewQr.js). Mirrors supabase/functions/send-invoice/index.ts.
 import { calcLineTotal, calcLineDiscount } from './discount'
 import { calcInvoiceTax, taxConfigFromInvoice } from './invoiceTax'
 import { hasAdjustment, getEffectiveTotal, adjustedTaxBreakdown } from './invoiceAdjustment'
+import { drawReviewQr } from './reviewQr'
 import { jsPDF } from 'jspdf'
 import { supabase } from '../app/supabaseClient' // Make sure this path is correct
 
@@ -176,17 +182,18 @@ function parseNotesHtml(html) {
 async function fetchOrgBillingContext(orgId) {
   const { data: orgRow } = await supabase
     .from('organization_settings')
-    .select('company_name, company_address, company_city, company_phone, gst_number, company_logo_url')
+    .select('company_name, company_address, company_city, company_phone, gst_number, company_logo_url, review_url')
     .eq('org_id', orgId)
     .single()
 
   const COMPANY = {
-    name:    orgRow?.company_name    || '',
-    address: orgRow?.company_address || '',
-    city:    orgRow?.company_city    || '',
-    phone:   orgRow?.company_phone   || '',
-    gst:     orgRow?.gst_number      || '',
-    logo:    orgRow?.company_logo_url || '/icon.png',
+    name:      orgRow?.company_name     || '',
+    address:   orgRow?.company_address  || '',
+    city:      orgRow?.company_city     || '',
+    phone:     orgRow?.company_phone    || '',
+    gst:       orgRow?.gst_number       || '',
+    logo:      orgRow?.company_logo_url || '/icon.png',
+    reviewUrl: orgRow?.review_url       || '',
   }
 
   const { data: productList } = await supabase
@@ -750,6 +757,17 @@ async function drawInvoicePage(doc, invoice, customer, { items, payments, parent
 
       y += lineHeight
     })
+  }
+
+  // ── 6b. Google review QR (optional, per-org: organization_settings.review_url) ──
+  // Flows after Notes; moves to a new page if there isn't room above the footer.
+  if (COMPANY.reviewUrl) {
+    y += 8
+    if (y + 26 > ph - 22) {
+      doc.addPage()
+      y = 20
+    }
+    y = await drawReviewQr(doc, COMPANY.reviewUrl, ml, y)
   }
 
   // ── 7. Footer ──────────────────────────────────────────────────────────────

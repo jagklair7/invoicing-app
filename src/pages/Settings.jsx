@@ -5,6 +5,7 @@ import { useOrg } from '../context/OrgContext'
 import { useNavigate, Link } from 'react-router-dom'
 import { getPlanStatus } from '../utils/planLimits'
 import TaxSettingsCard from '../components/TaxSettingsCard'
+import QRCode from 'qrcode'
 
 const css = `
   .settings-root {
@@ -145,6 +146,27 @@ const css = `
     animation: spin .7s linear infinite;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
+  .review-qr-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-top: 14px;
+    padding: 12px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+  }
+  .review-qr-img {
+    width: 88px;
+    height: 88px;
+    flex-shrink: 0;
+    background: white;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+  }
+  .review-qr-text { font-size: 12px; color: #64748b; line-height: 1.5; }
+  .review-qr-text strong { color: #1e293b; }
+  .review-error { font-size: 11px; color: #ef4444; margin-top: 2px; }
   .settings-save-btn {
     display: flex;
     align-items: center;
@@ -388,6 +410,10 @@ function planLabel(status) {
   return name === status.planName ? name.charAt(0).toUpperCase() + name.slice(1) : name
 }
 
+// Review links must be https:// — same rule drawReviewQr applies when it
+// decides whether to draw the QR on an invoice PDF.
+const isValidReviewUrl = (v) => /^https:\/\/\S+$/i.test((v || '').trim())
+
 export default function Settings() {
   const { activeOrg, refreshSettings, orgs, refresh } = useOrg()
   const fileInputRef = useRef(null)
@@ -402,6 +428,7 @@ export default function Settings() {
     company_logo_url: '',
     invoice_prefix:   'INV-',
     gst_number:       '',
+    review_url:       '',
   })
   const [loading,      setLoading]      = useState(true)
   const [uploading,    setUploading]    = useState(false)
@@ -410,6 +437,7 @@ export default function Settings() {
   const [showConfirm,  setShowConfirm]  = useState(false)
   const [confirmText,  setConfirmText]  = useState('')
   const [deleting,     setDeleting]     = useState(false)
+  const [reviewQr,     setReviewQr]     = useState('')
 
   const [planStatus, setPlanStatus] = useState(null)
 
@@ -437,6 +465,7 @@ export default function Settings() {
         company_logo_url: data.company_logo_url || '',
         invoice_prefix:   data.invoice_prefix ?? 'INV-',
         gst_number:       data.gst_number       || '',
+        review_url:       data.review_url       || '',
       }))
     }
     setLoading(false)
@@ -452,8 +481,26 @@ export default function Settings() {
     loadPlan()
   }, [activeOrg?.orgId])
 
+  // Live QR preview for the review link (same generator the invoice PDFs use).
+  useEffect(() => {
+    const url = formData.review_url.trim()
+    if (!isValidReviewUrl(url)) { setReviewQr(''); return }
+    let cancelled = false
+    QRCode.toDataURL(url, { margin: 1, width: 200, errorCorrectionLevel: 'M' })
+      .then(dataUrl => { if (!cancelled) setReviewQr(dataUrl) })
+      .catch(() => { if (!cancelled) setReviewQr('') })
+    return () => { cancelled = true }
+  }, [formData.review_url])
+
   async function handleSave() {
     if (!activeOrg?.orgId) return
+
+    const reviewUrl = formData.review_url.trim()
+    if (reviewUrl && !isValidReviewUrl(reviewUrl)) {
+      alert('The Google review link must start with https://')
+      return
+    }
+
     setSaving(true); setSaved(false)
     try {
       const { error } = await supabase
@@ -468,6 +515,7 @@ export default function Settings() {
           company_logo_url: formData.company_logo_url,
           invoice_prefix:   formData.invoice_prefix,
           gst_number:       formData.gst_number,
+          review_url:       reviewUrl || null,
         }, { onConflict: 'org_id' })
       if (error) throw error
 
@@ -548,6 +596,8 @@ export default function Settings() {
   )
 
   const isCustomPlan = !!planStatus?.planName?.startsWith('custom-')
+  const reviewUrlTrimmed = formData.review_url.trim()
+  const reviewUrlInvalid = !!reviewUrlTrimmed && !isValidReviewUrl(reviewUrlTrimmed)
 
   return (
     <>
@@ -694,6 +744,36 @@ export default function Settings() {
               <span className="settings-hint">e.g. INV- → INV-001</span>
             </div>
           </div>
+        </div>
+
+        {/* ── Google reviews ── */}
+        <div className="settings-card">
+          <div className="settings-card-title">Google Reviews</div>
+          <div className="settings-grid">
+            <div className="settings-field settings-field--full">
+              <label className="settings-label">Google Review Link</label>
+              <input className="settings-input" type="url" placeholder="https://g.page/r/your-code/review"
+                value={formData.review_url}
+                onChange={e => setFormData(prev => ({ ...prev, review_url: e.target.value }))} />
+              {reviewUrlInvalid ? (
+                <span className="review-error">The link must start with https://</span>
+              ) : (
+                <span className="settings-hint">
+                  Adds a "scan to leave a Google review" QR code to your invoices. Leave blank for no QR code.
+                  Find your link in Google Business Profile under "Ask for reviews".
+                </span>
+              )}
+            </div>
+          </div>
+          {reviewQr && (
+            <div className="review-qr-row">
+              <img src={reviewQr} alt="Review QR code preview" className="review-qr-img" />
+              <div className="review-qr-text">
+                <strong>Preview</strong><br />
+                This QR code will appear on your invoice PDFs. Scan it with your phone to check it opens your review page.
+              </div>
+            </div>
+          )}
         </div>
 
         {/* ── Tax ── */}

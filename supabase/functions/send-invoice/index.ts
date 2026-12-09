@@ -41,12 +41,61 @@
 // (tax included) → Adjusted Total, balance due / "Paid in Full" is measured
 // against the adjusted total, and the email + Pay Now button show the
 // adjusted amount. Mirrors src/utils/invoiceAdjustment.js — keep in sync by hand.
+//
+// REVIEW QR (new): organization_settings.review_url (nullable, set from
+// Company Settings) is read per org. When it is a https:// URL, a "scan to
+// leave a Google review" QR block is drawn after the Notes section, just
+// above the footer (see the inlined drawReviewQr below). Orgs with no
+// review_url get no QR. Mirrors src/utils/exportInvoicePDF.js.
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { encode as base64Encode } from 'https://deno.land/std@0.168.0/encoding/base64.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { jsPDF } from 'https://esm.sh/jspdf@2.5.1'
 import { DOMParser } from 'https://deno.land/x/deno_dom@v0.1.38/deno-dom-wasm.ts'
-import { drawReviewQr } from "../_shared/reviewQr.ts";
+import QRCode from 'npm:qrcode@1.5.4'
+
+// ── Google review QR block ───────────────────────────────────────────────────
+// INLINED on purpose: functions deployed from the Supabase dashboard editor are
+// bundled from this one file, so they can't import ../_shared/reviewQr.ts.
+// Mirrors src/utils/reviewQr.js — keep in sync by hand.
+// No-ops (returns y unchanged) when reviewUrl is empty or not https://.
+// Never throws: a QR failure must not stop an invoice email from sending.
+async function drawReviewQr(
+  doc: any,
+  reviewUrl: string | null | undefined,
+  x: number,
+  y: number,
+  size = 22, // mm
+): Promise<number> {
+  const url = (reviewUrl || '').trim()
+  if (!/^https:\/\//i.test(url)) return y
+
+  try {
+    const dataUrl: string = await QRCode.toDataURL(url, {
+      margin: 1,
+      width: 300,
+      errorCorrectionLevel: 'M',
+    })
+
+    doc.addImage(dataUrl, 'PNG', x, y, size, size)
+    doc.link(x, y, size, size, { url })
+
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(9)
+    doc.setTextColor(30, 41, 59)
+    doc.text('Happy with our service?', x + size + 4, y + 9)
+
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(8.5)
+    doc.setTextColor(100, 116, 139)
+    doc.text('Scan to leave us a Google review.', x + size + 4, y + 14)
+
+    return y + size + 4
+  } catch (err) {
+    console.error('drawReviewQr: failed, skipping QR', err)
+    return y
+  }
+}
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')!
 
@@ -757,6 +806,14 @@ async function drawInvoicePage(doc: any, invoice: any, customer: any, data: any,
     })
   }
 
+  // ── Google review QR (optional, per-org: organization_settings.review_url) ──
+  // Flows after Notes; moves to a new page if there isn't room above the footer.
+  if (COMPANY.reviewUrl) {
+    y += 8
+    if (y + 26 > ph - 22) { doc.addPage(); y = 20 }
+    y = await drawReviewQr(doc, COMPANY.reviewUrl, ml, y)
+  }
+
   const footerY = ph - 16
   doc.setDrawColor(...C.border)
   doc.setLineWidth(0.2)
@@ -783,17 +840,18 @@ async function fetchInvoiceFull(admin: any, invoiceId: string, orgId: string) {
 
   const { data: orgRow } = await admin
     .from('organization_settings')
-    .select('company_name, company_address, company_city, company_phone, gst_number, company_logo_url')
+    .select('company_name, company_address, company_city, company_phone, gst_number, company_logo_url, review_url')
     .eq('org_id', orgId)
     .single()
 
   const COMPANY = {
-    name:    orgRow?.company_name    || '',
-    address: orgRow?.company_address || '',
-    city:    orgRow?.company_city    || '',
-    phone:   orgRow?.company_phone   || '',
-    gst:     orgRow?.gst_number      || '',
-    logo:    orgRow?.company_logo_url || '',
+    name:      orgRow?.company_name     || '',
+    address:   orgRow?.company_address  || '',
+    city:      orgRow?.company_city     || '',
+    phone:     orgRow?.company_phone    || '',
+    gst:       orgRow?.gst_number       || '',
+    logo:      orgRow?.company_logo_url || '',
+    reviewUrl: orgRow?.review_url       || '',
   }
 
   const { data: productList } = await admin
@@ -962,7 +1020,6 @@ serve(async (req) => {
 
       const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' })
       await drawInvoicePage(doc, invoice, customer, { items, payments, parentCustomer }, COMPANY, productMap, payUrl)
-      y = await drawReviewQr(doc, settings.review_url, 14, y + 6);
       const pdfBytes = doc.output('arraybuffer') as ArrayBuffer
       pdfBase64 = base64Encode(new Uint8Array(pdfBytes))
       filename  = `${invoice.number || 'invoice'}-${(customer?.name || 'invoice').replace(/\s+/g, '-')}.pdf`
