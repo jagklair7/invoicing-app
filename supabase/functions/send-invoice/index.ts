@@ -46,6 +46,7 @@ import { encode as base64Encode } from 'https://deno.land/std@0.168.0/encoding/b
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { jsPDF } from 'https://esm.sh/jspdf@2.5.1'
 import { DOMParser } from 'https://deno.land/x/deno_dom@v0.1.38/deno-dom-wasm.ts'
+import { drawReviewQr } from "../_shared/reviewQr.ts";
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')!
 
@@ -961,6 +962,7 @@ serve(async (req) => {
 
       const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' })
       await drawInvoicePage(doc, invoice, customer, { items, payments, parentCustomer }, COMPANY, productMap, payUrl)
+      y = await drawReviewQr(doc, settings.review_url, 14, y + 6);
       const pdfBytes = doc.output('arraybuffer') as ArrayBuffer
       pdfBase64 = base64Encode(new Uint8Array(pdfBytes))
       filename  = `${invoice.number || 'invoice'}-${(customer?.name || 'invoice').replace(/\s+/g, '-')}.pdf`
