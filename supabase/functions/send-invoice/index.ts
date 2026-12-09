@@ -47,6 +47,8 @@
 // leave a Google review" QR block is drawn after the Notes section, just
 // above the footer (see the inlined drawReviewQr below). Orgs with no
 // review_url get no QR. Mirrors src/utils/exportInvoicePDF.js.
+// The same review_url also adds a "Leave a Google review" button to the email
+// body (LEAN path, normal sends only — never on overdue reminders).
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { encode as base64Encode } from 'https://deno.land/std@0.168.0/encoding/base64.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
@@ -895,6 +897,20 @@ async function fetchInvoiceFull(admin: any, invoiceId: string, orgId: string) {
 // button and footer are all unchanged either way.
 // `total` here is the EFFECTIVE total (adjusted total when one exists).
 function buildEmailHtml(invoice: any, customer: any, COMPANY: any, sendNote: string, total: number, payUrl: string | null, isReminder = false) {
+  // Google review prompt: normal sends only (never on overdue reminders), and
+  // only when this org has a valid https:// review_url set in Company Settings.
+  const reviewHref = /^https:\/\/\S+$/i.test((COMPANY.reviewUrl || '').trim())
+    ? COMPANY.reviewUrl.trim().replace(/"/g, '%22').replace(/</g, '%3C').replace(/>/g, '%3E')
+    : null
+  const reviewBlock = reviewHref && !isReminder ? `
+          <div style="text-align:center;margin:28px 0 0;padding:18px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
+            <div style="font-size:14px;font-weight:600;color:#1e293b;margin-bottom:6px;">Happy with our service?</div>
+            <div style="font-size:13px;line-height:1.6;color:#64748b;margin-bottom:12px;">A quick Google review helps other businesses find us.</div>
+            <a href="${reviewHref}" style="display:inline-block;background:#ffffff;color:#0d7377;text-decoration:none;border:1.5px solid #0d7377;padding:9px 18px;border-radius:8px;font-size:13px;font-weight:700;">
+              Leave a Google review
+            </a>
+          </div>` : ''
+
   const daysOverdue = isReminder && invoice.due_date
     ? Math.max(0, Math.floor((Date.now() - new Date(invoice.due_date + 'T00:00:00').getTime()) / 86400000))
     : null
@@ -970,6 +986,7 @@ function buildEmailHtml(invoice: any, customer: any, COMPANY: any, sendNote: str
           <p style="font-size:13px;line-height:1.7;color:#64748b;margin:0;">
             If you have any questions, please reply to this email and we'll be happy to help.
           </p>
+          ${reviewBlock}
           <div style="margin-top:28px;padding-top:18px;border-top:1px solid #e2e8f0;font-size:12px;line-height:1.6;color:#94a3b8;">
             <div style="font-weight:600;color:#475569;margin-bottom:4px;">${COMPANY.name || 'Your Company'}</div>
             ${COMPANY.phone ? `<div>${COMPANY.phone}</div>` : ''}
