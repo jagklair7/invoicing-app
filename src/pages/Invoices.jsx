@@ -20,6 +20,21 @@ function fmtDate(d) {
 const fmt = (n) =>
   new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD' }).format(n || 0)
 
+// Display labels for invoice_payments.method (values saved by Record Payment).
+const METHOD_LABELS = {
+  'e-transfer':    'E-Transfer',
+  'cheque':        'Cheque',
+  'cash':          'Cash',
+  'credit-card':   'Credit Card',
+  'bank-transfer': 'Bank Transfer',
+  'other':         'Other',
+}
+const methodLabel = (m) => {
+  if (!m) return '—'
+  const key = String(m).trim().toLowerCase()
+  return METHOD_LABELS[key] || key.replace(/[-_]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
+}
+
 // What the customer actually owes: invoices.adjusted_total (tax-inclusive,
 // negotiated) when set, else the stored invoices.total. Used everywhere this
 // page shows or compares an invoice amount.
@@ -528,7 +543,7 @@ function PaymentModal({ inv, orgId, customer, orgSettings, activeOrg, onClose, o
                   <div key={p.id} className="pay-row">
                     <div className="pay-row-left">
                       <span style={{ fontSize: 13, color: '#1e293b' }}>{fmtDate(p.payment_date)}</span>
-                      <span className="pay-row-method">{p.method}{p.note ? ` · ${p.note}` : ''}</span>
+                      <span className="pay-row-method">{methodLabel(p.method)}{p.note ? ` · ${p.note}` : ''}</span>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                       <span className="pay-row-amount">{fmt(p.amount)}</span>
@@ -1064,7 +1079,7 @@ function ReceiptModal({ inv, customer, orgSettings, activeOrg, onClose, initialP
                     onChange={e => setSelectedId(e.target.value)}>
                     {payments.map(p => (
                       <option key={p.id} value={p.id}>
-                        {fmtDate(p.payment_date)} · {fmt(p.amount)} · {p.method}
+                        {fmtDate(p.payment_date)} · {fmt(p.amount)} · {methodLabel(p.method)}
                       </option>
                     ))}
                   </select>

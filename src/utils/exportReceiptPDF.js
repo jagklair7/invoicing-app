@@ -48,12 +48,27 @@ function loadImage(src) {
   })
 }
 
+// Keys match what Record Payment saves in invoice_payments.method
+// ('e-transfer', 'cheque', 'cash', 'credit-card', 'bank-transfer', 'other'),
+// plus the older short keys this file used before ('card', 'etransfer').
 const METHOD_LABELS = {
-  card:      'Card',
-  cash:      'Cash',
-  cheque:    'Cheque',
-  etransfer: 'e-Transfer',
-  other:     'Other',
+  'e-transfer':    'E-Transfer',
+  'etransfer':     'E-Transfer',
+  'cheque':        'Cheque',
+  'cash':          'Cash',
+  'credit-card':   'Credit Card',
+  'card':          'Credit Card',
+  'bank-transfer': 'Bank Transfer',
+  'other':         'Other',
+}
+
+// Known key -> label; anything unknown falls back to a capitalised version of
+// the raw value instead of printing it lowercase.
+function methodLabel(m) {
+  if (!m) return '—'
+  const key = String(m).trim().toLowerCase()
+  if (METHOD_LABELS[key]) return METHOD_LABELS[key]
+  return key.replace(/[-_]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
 }
 
 // ── Main export function ──────────────────────────────────────────────────────
@@ -184,7 +199,7 @@ export async function exportReceiptPDF(payment, invoice, customer, orgId) {
   let dy = headerH + 10
   const dateRows = [
     ['Payment Date', fmtDate(payment.payment_date)],
-    ['Method',       METHOD_LABELS[payment.method] || payment.method || '—'],
+    ['Method',       methodLabel(payment.method)],
   ]
   dateRows.forEach(([label, value]) => {
     doc.setFont('helvetica', 'normal')
