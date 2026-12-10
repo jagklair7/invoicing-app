@@ -127,6 +127,31 @@ const fmtDate = (d?: string | null) =>
     year: 'numeric', month: 'short', day: 'numeric'
   }) : '—'
 
+// Payment method display labels. Keys match what Record Payment saves in
+// invoice_payments.method ('e-transfer', 'cheque', 'cash', 'credit-card',
+// 'bank-transfer', 'other'), plus the older short keys ('card', 'etransfer').
+// Mirrors METHOD_LABELS/methodLabel in src/utils/exportInvoicePDF.js — keep
+// in sync by hand.
+const METHOD_LABELS: Record<string, string> = {
+  'e-transfer':    'E-Transfer',
+  'etransfer':     'E-Transfer',
+  'cheque':        'Cheque',
+  'cash':          'Cash',
+  'credit-card':   'Credit Card',
+  'card':          'Credit Card',
+  'bank-transfer': 'Bank Transfer',
+  'other':         'Other',
+}
+
+// Known key -> label; anything unknown falls back to a capitalised version of
+// the raw value instead of printing it lowercase.
+function methodLabel(m?: string | null): string {
+  if (!m) return 'Payment'
+  const key = String(m).trim().toLowerCase()
+  if (METHOD_LABELS[key]) return METHOD_LABELS[key]
+  return key.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
 // Mirrors the canPay check in src/pages/InvoicePublic.jsx exactly, using
 // the invoice row's own columns rather than anything the client sent.
 function computePayUrl(invoice: any): string | null {
@@ -731,16 +756,12 @@ async function drawInvoicePage(doc: any, invoice: any, customer: any, data: any,
     doc.text('PAYMENTS RECEIVED', ml, y)
     y += 5
 
-    const METHOD_LABELS: Record<string, string> = {
-      card: 'Card', cash: 'Cash', cheque: 'Cheque', etransfer: 'e-Transfer', other: 'Other',
-    }
-
     payments.forEach((p: any) => {
       if (y + 6 > ph - 30) { doc.addPage(); y = 20 }
       doc.setFont('helvetica', 'normal')
       doc.setFontSize(8.5)
       setColor(doc, C.text)
-      doc.text(METHOD_LABELS[p.method] || p.method || 'Payment', ml, y)
+      doc.text(methodLabel(p.method), ml, y)
 
       setColor(doc, C.muted)
       doc.setFontSize(7.5)
