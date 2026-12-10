@@ -33,12 +33,8 @@ serve(async (req) => {
     const { to, subject, html, pdfBase64, filename, companyName, orgId } = body
 
     // Resolve plan tier here, server-side, with the service role key —
-    // bypasses RLS. The invoicing client's own signed-in role likely can't
-    // read org_subscriptions/plans directly (that query pattern was lifted
-    // from the super-admin-only Organizations page), so a client-supplied
-    // planName was silently coming back null/undefined for every org and
-    // always falling back to the free-tier default regardless of actual
-    // plan. Looking it up here with orgId sidesteps that entirely.
+    // bypasses RLS. Looking it up with orgId avoids relying on a
+    // client-supplied planName or on the signed-in role's RLS access.
     let isFreeTier = true
     let planName = null
     if (orgId) {
@@ -50,16 +46,16 @@ serve(async (req) => {
         .single()
 
       if (subErr) {
-        console.log('send-invoice: plan lookup error (defaulting to free tier)', subErr.message)
+        console.log('send-receipt: plan lookup error (defaulting to free tier)', subErr.message)
       }
       planName = subscription?.plan?.name || null
       isFreeTier = !planName || planName.toLowerCase() === 'free'
     }
 
     const senderName  = (!isFreeTier && companyName?.trim()) ? companyName.trim() : DEFAULT_SENDER_NAME
-    const fromAddress = FROM_EMAIL_OVERRIDE || `Invoice from ${senderName} <${FROM_EMAIL_ADDRESS}>`
+    const fromAddress = FROM_EMAIL_OVERRIDE || `Receipt from ${senderName} <${FROM_EMAIL_ADDRESS}>`
 
-    console.log('send-invoice: request received', {
+    console.log('send-receipt: request received', {
       to,
       subject,
       hasPdf: !!pdfBase64,
@@ -74,7 +70,7 @@ serve(async (req) => {
     })
 
     if (!to || !subject) {
-      console.log('send-invoice: missing to/subject, rejecting')
+      console.log('send-receipt: missing to/subject, rejecting')
       return new Response(JSON.stringify({ error: 'Missing to or subject' }), {
         status: 400,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' }
@@ -87,7 +83,7 @@ serve(async (req) => {
       const base64Data = pdfBase64.includes(',')
         ? pdfBase64.split(',')[1]
         : pdfBase64
-      attachments.push({ filename: filename || 'invoice.pdf', content: base64Data })
+      attachments.push({ filename: filename || 'receipt.pdf', content: base64Data })
     }
 
     const payload = {
@@ -98,7 +94,7 @@ serve(async (req) => {
       ...(attachments.length > 0 && { attachments }),
     }
 
-    console.log('send-invoice: calling Resend', {
+    console.log('send-receipt: calling Resend', {
       from: payload.from,
       to: payload.to,
       attachmentCount: attachments.length,
@@ -115,28 +111,28 @@ serve(async (req) => {
 
     const data = await res.json()
 
-    console.log('send-invoice: Resend responded', {
+    console.log('send-receipt: Resend responded', {
       status: res.status,
       ok: res.ok,
       data,
     })
 
     if (!res.ok) {
-      console.error('send-invoice: Resend rejected the request', data)
+      console.error('send-receipt: Resend rejected the request', data)
       return new Response(JSON.stringify({ error: data }), {
         status: res.status,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' }
       })
     }
 
-    console.log('send-invoice: success, Resend id =', data.id)
+    console.log('send-receipt: success, Resend id =', data.id)
 
     return new Response(JSON.stringify({ success: true, id: data.id }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' }
     })
 
   } catch (err) {
-    console.error('send-invoice: unhandled exception', err.message, err.stack)
+    console.error('send-receipt: unhandled exception', err.message, err.stack)
     return new Response(JSON.stringify({ error: err.message }), {
       status: 500,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' }

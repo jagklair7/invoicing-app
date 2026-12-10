@@ -5,6 +5,7 @@ import { supabase } from '../app/supabaseClient'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useOrg } from '../context/OrgContext'
 import { exportInvoicePDF } from '../utils/exportInvoicePDF'
+import { exportReceiptPDF } from '../utils/exportReceiptPDF'
 import { hasAdjustment, getEffectiveTotal } from '../utils/invoiceAdjustment'
 import SuspendedBanner from '../components/SuspendedBanner'
 import ImportHoursModal from '../components/ImportHoursModal'
@@ -340,6 +341,8 @@ function ActionMenu({ inv, onAction, isSuspended }) {
   }, [open])
 
   const isOverdue = inv.due_date && new Date(inv.due_date) < new Date() && inv.status === 'sent'
+  // Receipts only make sense once at least some money has been received.
+  const canSendReceipt = inv.status === 'paid' || inv.status === 'partial'
 
   return (
     <div className="act-wrap" onClick={e => e.stopPropagation()}>
@@ -369,6 +372,11 @@ function ActionMenu({ inv, onAction, isSuspended }) {
             <button className="act-item" onClick={e => pick('resend', e)} disabled={isSuspended}>
               <span className="act-item-icon">✉️</span> Resend Invoice
             </button>
+            {canSendReceipt && (
+              <button className="act-item" onClick={e => pick('receipt', e)} disabled={isSuspended}>
+                <span className="act-item-icon">🧾</span> Send Receipt
+              </button>
+            )}
             {(inv.status === 'sent' || isOverdue) && (
               <button className="act-item" onClick={e => pick('reminder', e)} disabled={isSuspended}>
                 <span className="act-item-icon">🔔</span> Send Reminder
@@ -887,6 +895,175 @@ function ResendModal({ inv, customer, orgSettings, activeOrg, onClose }) {
   )
 }
 
+// ── Send Receipt Modal ────────────────────────────────────────────────────────
+// Emails the customer a payment receipt (PDF + HTML body) through the
+// send-receipt Edge Function. The receipt covers ONE payment, so the user
+// picks which payment when the invoice has several (newest is preselected).
+function ReceiptModal({ inv, customer, orgSettings, activeOrg, onClose }) {
+  const [email, setEmail]         = useState(customer?.email || '')
+  const [payments, setPayments]   = useState([])
+  const [selectedId, setSelectedId] = useState('')
+  const [loading, setLoading]     = useState(true)
+  const [sending, setSending]     = useState(false)
+  const [result, setResult]       = useState(null)
+
+  useEffect(() => { loadPayments() }, [])
+
+  async function loadPayments() {
+    setLoading(true)
+    const { data, error } = await supabase
+      .from('invoice_payments')
+      .select('*')
+      .eq('invoice_id', inv.id)
+      .eq('org_id', activeOrg.orgId)
+      .order('payment_date', { ascending: false })
+    if (error) setResult({ ok: false, msg: error.message })
+    const rows = data || []
+    setPayments(rows)
+    if (rows.length > 0) setSelectedId(rows[0].id)
+    setLoading(false)
+  }
+
+  async function send() {
+    const payment = payments.find(p => p.id === selectedId)
+    if (!email.trim() || !payment) return
+    setSending(true)
+    setResult(null)
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session) throw new Error('Not authenticated')
+
+      const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
+      if (!supabaseUrl) throw new Error('VITE_SUPABASE_URL not set')
+
+      // exportReceiptPDF measures balance against invoice.total. Pass the
+      // EFFECTIVE total so an adjusted-payment-in-full invoice shows
+      // "Paid in Full" instead of a phantom balance.
+      const invForReceipt = { ...inv, total: effTotal(inv) }
+      const { pdfBase64, filename } = await exportReceiptPDF(
+        payment, invForReceipt, customer, activeOrg.orgId
+      )
+
+      const totalPaid = payments.reduce((s, p) => s + Number(p.amount || 0), 0)
+      const balanceDue = Math.max(effTotal(inv) - totalPaid, 0)
+      const fullyPaid = balanceDue <= 0.005
+      const companyName = orgSettings?.company_name || ''
+
+      const html = `
+        <div style="font-family:sans-serif;max-width:600px;margin:0 auto;color:#1e293b;">
+          <div style="background:#1e293b;padding:24px 28px;border-radius:12px 12px 0 0;">
+            <h2 style="color:white;margin:0;font-size:18px;">Payment Receipt</h2>
+            <p style="color:rgba(255,255,255,0.5);margin:4px 0 0;font-size:13px;">
+              Invoice ${inv.number}${companyName ? ` · ${companyName}` : ''}
+            </p>
+          </div>
+          <div style="background:#f8fafc;padding:24px 28px;border-radius:0 0 12px 12px;border:1px solid #e2e8f0;border-top:none;">
+            <p style="font-size:15px;margin:0 0 14px;">Hi ${customer?.name || 'there'},</p>
+            <p style="font-size:14px;color:#475569;margin:0 0 16px;">
+              Thank you. We received your payment of <strong>${fmt(payment.amount)}</strong>
+              on <strong>${fmtDate(payment.payment_date)}</strong> toward invoice <strong>${inv.number}</strong>.
+              ${fullyPaid
+                ? 'This invoice is now <strong>paid in full</strong>.'
+                : `The remaining balance is <strong>${fmt(balanceDue)}</strong>.`}
+            </p>
+            <p style="font-size:14px;color:#475569;margin:0;">
+              Your receipt is attached as a PDF for your records.
+            </p>
+            ${companyName
+              ? `<p style="font-size:13px;color:#94a3b8;margin-top:16px;">${companyName}${orgSettings?.company_phone ? ` · ${orgSettings.company_phone}` : ''}</p>`
+              : ''}
+          </div>
+        </div>
+      `
+
+      const res = await fetch(
+        `${supabaseUrl}/functions/v1/send-receipt`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({
+            to:          email.trim(),
+            subject:     `Receipt for Invoice ${inv.number}${companyName ? ` from ${companyName}` : ''}`,
+            html,
+            pdfBase64,
+            filename,
+            companyName,
+            orgId:       activeOrg.orgId,
+          })
+        }
+      )
+
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error?.message || JSON.stringify(data.error) || 'Send failed')
+      setResult({ ok: true })
+    } catch (err) {
+      setResult({ ok: false, msg: err.message })
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <div className="inv-overlay" onClick={onClose}>
+      <div className="inv-modal2" onClick={e => e.stopPropagation()}>
+        <div className="inv-modal2-header">
+          <span className="inv-modal2-title">Send Receipt — {inv.number}</span>
+          <button className="inv-modal2-close" onClick={onClose}>×</button>
+        </div>
+        <div className="inv-modal2-body">
+          {result?.ok ? (
+            <div className="success-banner">✓ Receipt sent to {email}</div>
+          ) : (
+            <>
+              {result?.msg && <div className="error-banner">⚠ {result.msg}</div>}
+
+              {!loading && payments.length === 0 && (
+                <div className="error-banner">
+                  No payments are recorded on this invoice yet. Use Record Payment first, then send the receipt.
+                </div>
+              )}
+
+              {payments.length > 0 && (
+                <div className="inv-field2">
+                  <label>Payment</label>
+                  <select className="inv-input2 inv-select2" value={selectedId}
+                    onChange={e => setSelectedId(e.target.value)}>
+                    {payments.map(p => (
+                      <option key={p.id} value={p.id}>
+                        {fmtDate(p.payment_date)} · {fmt(p.amount)} · {p.method}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="inv-field2">
+                <label>Send To</label>
+                <input className="inv-input2" type="email" value={email}
+                  onChange={e => setEmail(e.target.value)} placeholder="customer@email.com" />
+              </div>
+            </>
+          )}
+        </div>
+        <div className="inv-modal2-footer">
+          <button className="inv-btn2 inv-btn2--ghost" onClick={onClose}>
+            {result?.ok ? 'Close' : 'Cancel'}
+          </button>
+          {!result?.ok && (
+            <button className="inv-btn2 inv-btn2--primary" onClick={send}
+              disabled={sending || loading || !email.trim() || !selectedId}>
+              {sending ? 'Sending…' : '🧾 Send Receipt'}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // ── Mobile invoice card ────────────────────────────────────────────────────────
 function InvoiceCardMobile({ inv, onOpen, onAction, isSuspended }) {
   const isOverdue = inv.due_date && new Date(inv.due_date) < new Date() && inv.status === 'sent'
@@ -1011,6 +1188,9 @@ export default function Invoices() {
         break
       case 'resend':
         setModal({ type: 'resend', inv })
+        break
+      case 'receipt':
+        setModal({ type: 'receipt', inv })
         break
       case 'reminder':
         setModal({ type: 'reminder', inv })
@@ -1289,6 +1469,15 @@ export default function Invoices() {
       )}
       {activeModal?.type === 'resend' && (
         <ResendModal
+          inv={activeModal.inv}
+          customer={activeModal.inv.customers}
+          orgSettings={orgSettings}
+          activeOrg={activeOrg}
+          onClose={() => setModal(null)}
+        />
+      )}
+      {activeModal?.type === 'receipt' && (
+        <ReceiptModal
           inv={activeModal.inv}
           customer={activeModal.inv.customers}
           orgSettings={orgSettings}
