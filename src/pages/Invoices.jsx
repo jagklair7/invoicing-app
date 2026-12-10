@@ -407,7 +407,7 @@ function ActionMenu({ inv, onAction, isSuspended }) {
 }
 
 // ── Record Payment Modal ──────────────────────────────────────────────────────
-function PaymentModal({ inv, orgId, onClose, onDone }) {
+function PaymentModal({ inv, orgId, customer, orgSettings, activeOrg, onClose, onDone }) {
   const [amount, setAmount]     = useState('')
   const [date, setDate]         = useState(new Date().toISOString().split('T')[0])
   const [method, setMethod]     = useState('e-transfer')
@@ -415,6 +415,8 @@ function PaymentModal({ inv, orgId, onClose, onDone }) {
   const [saving, setSaving]     = useState(false)
   const [history, setHistory]   = useState([])
   const [loadingH, setLoadingH] = useState(true)
+  // Payment id whose receipt is being emailed (opens ReceiptModal on top)
+  const [receiptFor, setReceiptFor] = useState(null)
 
   // "Accept as payment in full" — settles the invoice at the amount being
   // paid by saving it as the invoice's adjusted_total (tax-inclusive).
@@ -495,6 +497,7 @@ function PaymentModal({ inv, orgId, onClose, onDone }) {
   }
 
   return (
+    <>
     <div className="inv-overlay" onClick={onClose}>
       <div className="inv-modal2" onClick={e => e.stopPropagation()}>
         <div className="inv-modal2-header">
@@ -527,7 +530,17 @@ function PaymentModal({ inv, orgId, onClose, onDone }) {
                       <span style={{ fontSize: 13, color: '#1e293b' }}>{fmtDate(p.payment_date)}</span>
                       <span className="pay-row-method">{p.method}{p.note ? ` · ${p.note}` : ''}</span>
                     </div>
-                    <span className="pay-row-amount">{fmt(p.amount)}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <span className="pay-row-amount">{fmt(p.amount)}</span>
+                      <button
+                        className="inv-btn2"
+                        style={{ fontSize: 12, padding: '4px 10px' }}
+                        title="Email a receipt for this payment"
+                        onClick={() => setReceiptFor(p.id)}
+                      >
+                        🧾 Receipt
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -625,6 +638,19 @@ function PaymentModal({ inv, orgId, onClose, onDone }) {
         </div>
       </div>
     </div>
+    {/* Sibling (not child) of the overlay so its clicks don't bubble up and close this modal */}
+    {receiptFor && (
+      <ReceiptModal
+        inv={inv}
+        customer={customer}
+        orgSettings={orgSettings}
+        activeOrg={activeOrg}
+        initialPaymentId={receiptFor}
+        totalOverride={invoiceTotal}
+        onClose={() => setReceiptFor(null)}
+      />
+    )}
+    </>
   )
 }
 
@@ -899,7 +925,10 @@ function ResendModal({ inv, customer, orgSettings, activeOrg, onClose }) {
 // Emails the customer a payment receipt (PDF + HTML body) through the
 // send-receipt Edge Function. The receipt covers ONE payment, so the user
 // picks which payment when the invoice has several (newest is preselected).
-function ReceiptModal({ inv, customer, orgSettings, activeOrg, onClose }) {
+function ReceiptModal({ inv, customer, orgSettings, activeOrg, onClose, initialPaymentId = null, totalOverride = null }) {
+  // Effective invoice total; the Record Payment modal passes its live value so
+  // a just-saved adjusted payment is reflected before the list refetches.
+  const invTotal = totalOverride !== null ? totalOverride : effTotal(inv)
   const [email, setEmail]         = useState(customer?.email || '')
   const [payments, setPayments]   = useState([])
   const [selectedId, setSelectedId] = useState('')
@@ -920,7 +949,9 @@ function ReceiptModal({ inv, customer, orgSettings, activeOrg, onClose }) {
     if (error) setResult({ ok: false, msg: error.message })
     const rows = data || []
     setPayments(rows)
-    if (rows.length > 0) setSelectedId(rows[0].id)
+    if (rows.length > 0) {
+      setSelectedId(rows.some(r => r.id === initialPaymentId) ? initialPaymentId : rows[0].id)
+    }
     setLoading(false)
   }
 
@@ -939,13 +970,13 @@ function ReceiptModal({ inv, customer, orgSettings, activeOrg, onClose }) {
       // exportReceiptPDF measures balance against invoice.total. Pass the
       // EFFECTIVE total so an adjusted-payment-in-full invoice shows
       // "Paid in Full" instead of a phantom balance.
-      const invForReceipt = { ...inv, total: effTotal(inv) }
+      const invForReceipt = { ...inv, total: invTotal }
       const { pdfBase64, filename } = await exportReceiptPDF(
         payment, invForReceipt, customer, activeOrg.orgId
       )
 
       const totalPaid = payments.reduce((s, p) => s + Number(p.amount || 0), 0)
-      const balanceDue = Math.max(effTotal(inv) - totalPaid, 0)
+      const balanceDue = Math.max(invTotal - totalPaid, 0)
       const fullyPaid = balanceDue <= 0.005
       const companyName = orgSettings?.company_name || ''
 
@@ -1447,6 +1478,9 @@ export default function Invoices() {
         <PaymentModal
           inv={activeModal.inv}
           orgId={activeOrg.orgId}
+          customer={activeModal.inv.customers}
+          orgSettings={orgSettings}
+          activeOrg={activeOrg}
           onClose={() => setModal(null)}
           onDone={fetchInvoices}
         />
